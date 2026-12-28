@@ -580,6 +580,11 @@ _WIN_OFFICE_SCREENS: tuple[tuple[str, str], ...] = (
     ("1920x1080x24@1.25", "1280x800"),
     ("1920x1080x24@1.25", "1360x840"),
     ("1920x1080x24@1.25", "1440x900"),
+    ("1440x900x24@2", "1280x760"),
+    ("1440x900x24@2", "1360x840"),
+    ("1920x1080x24@2", "1280x800"),
+    ("1920x1080x24@2", "1360x840"),
+    ("1920x1080x24@2", "1440x900"),
 )
 
 _WIN_LAPTOP_SCREENS: tuple[tuple[str, str], ...] = (
@@ -608,6 +613,13 @@ _WIN_LAPTOP_SCREENS: tuple[tuple[str, str], ...] = (
     ("2560x1440x24@1.25", "1600x920"),
     ("2560x1600x24@1.5", "1440x900"),
     ("2560x1600x24@1.5", "1600x920"),
+    ("1280x800x24@2", "1152x720"),
+    ("1440x900x24@2", "1280x800"),
+    ("1440x900x24@2", "1360x840"),
+    ("1920x1080x24@2", "1280x800"),
+    ("1920x1080x24@2", "1360x840"),
+    ("1920x1080x24@2", "1440x900"),
+    ("2560x1440x24@2", "1440x900"),
 )
 
 _WIN_DESKTOP_SCREENS: tuple[tuple[str, str], ...] = (
@@ -638,6 +650,12 @@ _WIN_DESKTOP_SCREENS: tuple[tuple[str, str], ...] = (
     ("2560x1440x24@1.25", "1920x1080"),
     ("3840x2160x24@1.5", "1680x960"),
     ("3840x2160x24@1.5", "1920x1080"),
+    ("1680x1050x24@2", "1440x900"),
+    ("1920x1080x24@2", "1280x800"),
+    ("1920x1080x24@2", "1360x840"),
+    ("1920x1080x24@2", "1440x900"),
+    ("2560x1440x24@2", "1440x900"),
+    ("2560x1440x24@2", "1600x920"),
 )
 
 _WINDOWS_TEMPLATES: tuple[dict[str, Any], ...] = (
@@ -1113,6 +1131,20 @@ def _host_display_scale_factor() -> float | None:
             if lw > 0 and pw > 0:
                 return round(pw / lw, 2)
         elif host_platform.family == "windows":
+            # Read AppliedDPI from registry first: Python on Windows is DPI-unaware
+            # by default, so GetDpiForSystem() returns 96 even on 200% HiDPI displays.
+            try:
+                import winreg
+
+                with winreg.OpenKey(
+                    winreg.HKEY_CURRENT_USER,
+                    r"Control Panel\Desktop\WindowMetrics",
+                ) as key:
+                    reg_dpi, _ = winreg.QueryValueEx(key, "AppliedDPI")
+                if int(reg_dpi or 0) > 0:
+                    return round(int(reg_dpi) / 96.0, 2)
+            except OSError:
+                pass
             user32 = getattr(ctypes, "windll", None)
             if user32 is not None and hasattr(user32, "user32"):
                 dpi = int(user32.user32.GetDpiForSystem() or 0)
