@@ -1,4 +1,4 @@
-/* DieHao-style Router Proxy Pool (many-to-many binding + sing-box subscriptions + front-line relay) */
+/* DieHao-style Router Proxy Pool — clean 1:1 UX */
 (function () {
   "use strict";
 
@@ -18,20 +18,10 @@
     pools: [],
     relay: { enabled: false, pool_id: "", node_id: "", manual_url: "", bypass_tun: true, enable_ipv6: false },
     bindings: {},
-    runtime: { binary_found: false, running: false, active_node_ports: 0, last_error: "" },
-    testTargets: [
-      { key: "generic", label: "通用 (204)" },
-      { key: "xiaohongshu", label: "小红书" },
-      { key: "google", label: "Google" },
-      { key: "openai", label: "ChatGPT" },
-      { key: "x", label: "X / Twitter" },
-      { key: "tiktok", label: "TikTok" },
-    ],
 
-    // Editor draft
-    activePoolId: null, // null => creating new pool
+    activePoolId: null,
     nameDraft: "默认代理池",
-    sourceTab: "sub", // 'sub' | 'manual'
+    sourceTab: "sub",
     subUrlDraft: "",
     subFilterDraft: "",
     subNodes: [],
@@ -39,29 +29,23 @@
     timezoneDraft: "",
     bypassTunDraft: true,
     dynamicRotatingDraft: false,
-    testTargetKey: "generic",
-    subLatencies: {}, // node_id -> { ok, latency_ms, message, exit_ip, country, purity_score }
+    subLatencies: {},
     manualTestResults: [],
-    selectedProfiles: {}, // profile_id -> node_id ("" = auto)
-    profSearch: "",
+    selectedProfiles: {},
     batchNodeId: "",
 
-    // Relay draft
     relayEnabled: false,
     relayPoolId: "",
     relayNodeId: "",
     relayManualUrl: "",
     relayBypassTun: true,
-    relayEnableIpv6: false,
     relaySaving: false,
     relayMsg: "",
     relayErr: "",
 
-    // Busy states
     subFetching: false,
     testing: false,
     saving: false,
-    probingNodeId: "",
     poolErr: "",
   };
 
@@ -137,17 +121,14 @@
       });
     }
     for (const line of manualLinesFromText(poolState.manualDraft)) {
-      opts.push({
-        id: `manual:${line}`,
-        label: formatManualShort(line),
-      });
+      opts.push({ id: `manual:${line}`, label: formatManualShort(line) });
     }
     return opts;
   }
 
   function countNodeUsageAcrossProfiles(poolId) {
     const counts = new Map();
-    for (const [pid, b] of Object.entries(poolState.bindings || {})) {
+    for (const b of Object.values(poolState.bindings || {})) {
       if (b && b.pool_id === poolId && b.node_id) {
         counts.set(b.node_id, (counts.get(b.node_id) || 0) + 1);
       }
@@ -172,8 +153,6 @@
       [/加拿大|多伦多|温哥华|canada|\bca\b/, "🇨🇦"],
       [/澳洲|澳大利亚|悉尼|australia|\bau\b/, "🇦🇺"],
       [/荷兰|阿姆斯特丹|netherlands|\bnl\b/, "🇳🇱"],
-      [/俄罗斯|莫斯科|russia|\bru\b/, "🇷🇺"],
-      [/印度|孟买|india|\bin\b/, "🇮🇳"],
       [/中国|上海|北京|广州|深圳|杭州|china|\bcn\b/, "🇨🇳"],
     ];
     for (const [re, flag] of rules) {
@@ -215,13 +194,10 @@
 
     const sel = {};
     for (const [profId, b] of Object.entries(poolState.bindings || {})) {
-      if (b && b.pool_id === pool.id) {
-        sel[profId] = b.node_id || "";
-      }
+      if (b && b.pool_id === pool.id) sel[profId] = b.node_id || "";
     }
     poolState.selectedProfiles = sel;
-    const opts = buildDraftNodeOptions();
-    poolState.batchNodeId = opts[0]?.id || "";
+    poolState.batchNodeId = buildDraftNodeOptions()[0]?.id || "";
   }
 
   function syncRelayDraftFromState() {
@@ -231,7 +207,6 @@
     poolState.relayNodeId = r.node_id || "";
     poolState.relayManualUrl = r.manual_url || "";
     poolState.relayBypassTun = r.bypass_tun !== false;
-    poolState.relayEnableIpv6 = Boolean(r.enable_ipv6);
   }
 
   async function refreshProxyPools({ preserveDraft = false } = {}) {
@@ -240,10 +215,6 @@
       poolState.pools = data.pools || [];
       poolState.relay = data.relay || poolState.relay;
       poolState.bindings = data.bindings || {};
-      poolState.runtime = data.runtime || poolState.runtime;
-      if (Array.isArray(data.test_targets) && data.test_targets.length) {
-        poolState.testTargets = data.test_targets;
-      }
       if (!poolState.loaded) {
         poolState.loaded = true;
         syncRelayDraftFromState();
@@ -262,7 +233,7 @@
     }
   }
 
-  /* ---------------- 1. 代理页：叠号式路由器代理池工作区 ---------------- */
+  /* ---------------- 1. 代理页：1:1 叠号路由器代理池 ---------------- */
   function ensureMountPoint() {
     const page = document.querySelector("#page-proxies .proxy-workspace");
     if (!page) return null;
@@ -271,28 +242,7 @@
       root = document.createElement("div");
       root.id = "dhProxyPoolRoot";
       root.className = "dh-pool-root";
-      const hero = page.querySelector(".proxy-hero");
-      if (hero && hero.nextSibling) {
-        page.insertBefore(root, hero.nextSibling);
-      } else {
-        page.prepend(root);
-      }
-
-      // Wrap legacy single-proxy inventory inside a collapsible section so DieHao pool is the hero
-      const legacyCard = page.querySelector(".proxy-inventory");
-      if (legacyCard && !legacyCard.closest(".dh-legacy-details")) {
-        const details = document.createElement("details");
-        details.className = "dh-legacy-details";
-        const sum = document.createElement("summary");
-        sum.innerHTML = '<span>单条独立代理库（HTTP / SOCKS5 传统列表，兼容旧数据）</span><span class="dh-hint">点击展开 / 收起</span>';
-        details.appendChild(sum);
-        legacyCard.parentNode.insertBefore(details, legacyCard);
-        details.appendChild(legacyCard);
-      }
-
-      // Hide redundant Moltskin preproxy bar because DieHao global relay card replaces it cleanly
-      const oldPreproxy = document.getElementById("proxyPagePreproxyBar");
-      if (oldPreproxy) oldPreproxy.hidden = true;
+      page.prepend(root);
     }
     return root;
   }
@@ -309,15 +259,6 @@
     if (!root) return;
 
     const busy = poolState.saving || poolState.testing || poolState.subFetching;
-    const rt = poolState.runtime || {};
-    const rtCls = !rt.binary_found ? "err" : rt.running ? "ok" : "";
-    const rtText = !rt.binary_found
-      ? "未检测到 sing-box"
-      : rt.running
-        ? `sing-box 运行中 · ${rt.active_node_ports || 0} 节点端口`
-        : "sing-box 待命";
-
-    // Relay card
     const relayPool = poolState.relayPoolId
       ? poolState.pools.find((p) => p.id === poolState.relayPoolId) || null
       : null;
@@ -331,14 +272,8 @@
           <label class="dh-check-title">
             <input type="checkbox" id="dhRelayEnabled" ${poolState.relayEnabled ? "checked" : ""} ${poolState.relaySaving ? "disabled" : ""}>
             <span>全局前置线路代理（二级中转，免开本机系统代理）</span>
-            ${!poolState.relayEnabled ? '<span class="dh-check-sub">用于「前置机场 → 落地静态 IP」双层链式访问，普通订阅池无需开启</span>' : ""}
           </label>
-          <div style="display:flex;align-items:center;gap:8px">
-            <span class="dh-runtime-pill" title="${safeEsc(rt.last_error || rt.binary_path || "")}">
-              <i class="dh-runtime-dot ${rtCls}"></i>${safeEsc(rtText)}
-            </span>
-            ${showRelaySave ? `<button type="button" class="btn small primary" id="dhRelaySaveBtn" ${poolState.relaySaving ? "disabled" : ""}>${poolState.relaySaving ? "保存中…" : "保存前置线路"}</button>` : ""}
-          </div>
+          ${showRelaySave ? `<button type="button" class="btn small" id="dhRelaySaveBtn" ${poolState.relaySaving ? "disabled" : ""}>${poolState.relaySaving ? "保存中…" : "保存前置线路"}</button>` : ""}
         </div>
         ${poolState.relayEnabled ? `
           <div class="dh-relay-grid">
@@ -359,44 +294,33 @@
               </div>
             ` : `
               <div>
-                <label class="dh-field-label" for="dhRelayManualInput">手填节点地址（支持全协议）</label>
+                <label class="dh-field-label" for="dhRelayManualInput">手填节点地址</label>
                 <input class="input mono" id="dhRelayManualInput" dir="ltr" spellcheck="false"
-                  placeholder="http://127.0.0.1:7890 / socks5://... / vless:// / trojan:// / ss:// / hy2://..."
+                  placeholder="http://127.0.0.1:7890 / socks5://... / vless:// / trojan:// / ss://..."
                   value="${safeEsc(poolState.relayManualUrl)}" ${poolState.relaySaving ? "disabled" : ""}>
               </div>
             `}
           </div>
-          <div class="dh-relay-opts">
-            <label class="dh-check-row">
-              <input type="checkbox" id="dhRelayBypassTun" ${poolState.relayBypassTun ? "checked" : ""} ${poolState.relaySaving ? "disabled" : ""}>
-              <span>绕过系统 TUN 直连节点（避免与 Clash / 小火箭双层代理）</span>
-            </label>
-            <label class="dh-check-row">
-              <input type="checkbox" id="dhRelayIpv6" ${poolState.relayEnableIpv6 ? "checked" : ""} ${poolState.relaySaving ? "disabled" : ""}>
-              <span>开启 IPv6 双栈支持（全局作用于订阅池与前置线路）</span>
-            </label>
-          </div>
+          <label class="dh-check-row">
+            <input type="checkbox" id="dhRelayBypassTun" ${poolState.relayBypassTun ? "checked" : ""} ${poolState.relaySaving ? "disabled" : ""}>
+            <span>绕过系统 TUN 直连节点（避免与小火箭/Clash 双层代理）</span>
+          </label>
         ` : ""}
         ${poolState.relayErr ? `<div class="proxy-check-pill err">${safeEsc(poolState.relayErr)}</div>` : ""}
         ${poolState.relayMsg ? `<div class="proxy-check-pill ok">${safeEsc(poolState.relayMsg)}</div>` : ""}
       </div>
     `;
 
-    // Pool tabs bar
     const poolTabsHtml = `
-      <div class="dh-pool-bar">
-        <div class="dh-pool-tabs">
-          ${poolState.pools.map((p) => {
-            const cnt = (p.proxies || []).length + (p.subscription_nodes || []).filter((n) => n.enabled !== false).length;
-            return `<button type="button" class="dh-pool-tab ${poolState.activePoolId === p.id ? "active" : ""}" data-dh-pool="${safeEsc(p.id)}" ${busy ? "disabled" : ""}>${safeEsc(p.name)} <span>(${cnt})</span></button>`;
-          }).join("")}
-          <button type="button" class="dh-pool-tab ${!poolState.activePoolId ? "active" : ""}" id="dhNewPoolBtn" ${busy ? "disabled" : ""}>+ 新建池</button>
-        </div>
-        ${poolState.activePoolId ? `<button type="button" class="btn small danger" id="dhDeletePoolBtn" ${busy ? "disabled" : ""}>删除此池</button>` : ""}
+      <div class="dh-pool-tabs">
+        ${poolState.pools.map((p) => {
+          const cnt = (p.proxies || []).length + (p.subscription_nodes || []).filter((n) => n.enabled !== false).length;
+          return `<button type="button" class="dh-pool-tab ${poolState.activePoolId === p.id ? "active" : ""}" data-dh-pool="${safeEsc(p.id)}" ${busy ? "disabled" : ""}>${safeEsc(p.name)} <span>(${cnt})</span></button>`;
+        }).join("")}
+        <button type="button" class="dh-pool-tab ${!poolState.activePoolId ? "active" : ""}" id="dhNewPoolBtn" ${busy ? "disabled" : ""}>+ 新建池</button>
       </div>
     `;
 
-    // Sub nodes filtering
     const filterTerms = poolState.subFilterDraft
       .split(/[|,，\s]+/)
       .map((s) => s.trim().toLowerCase())
@@ -406,7 +330,9 @@
     const visibleSubNodes = poolState.subNodes.filter((n) => matchesFilter(n.name));
     const enabledSubCnt = poolState.subNodes.filter((n) => n.enabled).length;
     const manualLines = manualLinesFromText(poolState.manualDraft);
-    const hasLatencies = Object.keys(poolState.subLatencies || {}).some((k) => poolState.subLatencies[k]?.latency_ms || poolState.subLatencies[k]?.ok === false);
+    const hasLatencies = Object.keys(poolState.subLatencies || {}).some(
+      (k) => poolState.subLatencies[k]?.latency_ms || poolState.subLatencies[k]?.ok === false
+    );
 
     let fastestId = "";
     let fastestMs = Infinity;
@@ -420,7 +346,7 @@
 
     const renderSubLatency = (n) => {
       const r = poolState.subLatencies[n.id];
-      if (poolState.testing && n.enabled && !r) return '<span class="dh-lat">测速中…</span>';
+      if (poolState.testing && n.enabled && !r) return '<span class="dh-lat">测速中</span>';
       if (!r || (r.ok === undefined && !r.latency_ms)) return "";
       if (r.ok && r.latency_ms > 0) {
         const cls = r.latency_ms < 300 ? "fast" : r.latency_ms <= 1000 ? "medium" : "slow";
@@ -436,9 +362,9 @@
       ? `
         <div class="dh-inline-row">
           <input class="input mono" id="dhSubUrlInput" dir="ltr" spellcheck="false"
-            placeholder="粘贴机场订阅链接（Clash YAML / Base64 / sing-box JSON）或 vless:// / ss:// / trojan:// 节点链接"
+            placeholder="粘贴机场订阅链接（Clash / Base64）或 vless:// / ss:// 节点链接"
             value="${safeEsc(poolState.subUrlDraft)}" ${busy ? "disabled" : ""}>
-          <button type="button" class="btn small primary" id="dhSubFetchBtn" ${busy ? "disabled" : ""}>${poolState.subFetching ? "解析中…" : "拉取解析"}</button>
+          <button type="button" class="btn small" id="dhSubFetchBtn" ${busy ? "disabled" : ""}>${poolState.subFetching ? "解析中…" : "拉取解析"}</button>
         </div>
         ${poolState.subNodes.length > 0 ? `
           <div class="dh-inline-row" style="flex-wrap:wrap">
@@ -455,32 +381,25 @@
             ${visibleSubNodes.length === 0
               ? `<div class="dh-hint" style="padding:10px">无匹配「${safeEsc(poolState.subFilterDraft)}」的节点</div>`
               : visibleSubNodes.map((n) => {
-                  const cache = poolState.subLatencies[n.id];
-                  const exitTxt = cache?.exit_ip
-                    ? `${cache.country ? (typeof flagOf === "function" ? flagOf(cache.country) : "") + " " : ""}${cache.exit_ip}${cache.purity_score != null ? ` (${cache.purity_score}分)` : ""}`
-                    : "";
                   const flag = inferGeoFlag(n.name);
-                  const isProbing = poolState.probingNodeId === n.id;
                   return `
-                    <div class="dh-node-row ${n.enabled ? "checked" : ""} ${fastestId === n.id ? "is-champion" : ""}">
+                    <label class="dh-node-row ${n.enabled ? "checked" : ""} ${fastestId === n.id ? "is-champion" : ""}">
                       <input type="checkbox" data-dh-sub-toggle="${safeEsc(n.id)}" ${n.enabled ? "checked" : ""} ${busy ? "disabled" : ""}>
                       ${flag ? `<span>${flag}</span>` : ""}
                       <span class="dh-proto-tag">${safeEsc(String(n.protocol || "PROXY").toUpperCase())}</span>
                       <span class="dh-node-name" title="${safeEsc(`${n.name} (${n.server}:${n.port})`)}">${safeEsc(n.name)}</span>
-                      ${exitTxt ? `<span class="dh-node-exit" title="实测出口 IP">${safeEsc(exitTxt)}</span>` : ""}
                       ${renderSubLatency(n)}
-                      <button type="button" class="dh-probe-btn" data-dh-probe-sub="${safeEsc(n.id)}" ${busy || isProbing ? "disabled" : ""}>${isProbing ? "…" : "查IP"}</button>
-                    </div>
+                    </label>
                   `;
                 }).join("")}
           </div>
-        ` : `<div class="dh-hint">支持 <b>VLESS / VMess / Trojan / Shadowsocks / Hysteria2 / TUIC / AnyTLS / SOCKS5 / HTTP</b>。由内置 sing-box 仅监听本机随机端口供绑定窗口使用，不改系统代理。</div>`}
+        ` : `<div class="dh-hint">支持 vmess / vless / ss / trojan / hysteria2 / tuic / anytls。仅监听本机随机端口供绑定环境使用，不改系统代理。</div>`}
       `
       : `
         <textarea class="input mono" id="dhManualInput" rows="7" dir="ltr" spellcheck="false"
-          placeholder="每行一条，支持全协议混填与端口段：&#10;socks5://user:pass@1.2.3.4:1080&#10;http://{session}:pass@gate.provider.com:10001&#10;vless://uuid@host:443?security=reality&pbk=...#US-01&#10;http://127.0.0.1:17891-17895"
+          placeholder="socks5://user:pass@1.2.3.4:1080&#10;http://{session}:pass@host:10001&#10;vless://uuid@host:443?security=tls#US-01&#10;http://127.0.0.1:17891-17895"
           ${busy ? "disabled" : ""}>${safeEsc(poolState.manualDraft)}</textarea>
-        <div class="dh-hint">支持 <code>http / https / socks5 / vless / vmess / ss / trojan / hy2 / tuic / anytls</code>，并支持粘性模板 <code>{account}</code>、<code>{session}</code>（换 IP）、<code>{rand}</code> 及端口段展开。</div>
+        <div class="dh-hint">支持 http / https / socks5 及 vless / vmess / ss / trojan / hy2 / tuic / anytls 混填，支持 <code>{session}</code>、<code>{rand}</code> 模板与端口段。</div>
         ${poolState.manualTestResults.length > 0 ? `
           <div class="dh-node-list" style="max-height:160px">
             ${poolState.manualTestResults.map((r) => {
@@ -494,12 +413,7 @@
         ` : ""}
       `;
 
-    // Right column: many-to-many profile assignment
     const allProfs = selectableProfilesList();
-    const profQ = poolState.profSearch.trim().toLowerCase();
-    const visibleProfs = profQ
-      ? allProfs.filter((p) => (p.name || "").toLowerCase().includes(profQ) || (p.remark || "").toLowerCase().includes(profQ))
-      : allProfs;
     const draftOpts = buildDraftNodeOptions();
     if (!poolState.batchNodeId && draftOpts.length) poolState.batchNodeId = draftOpts[0].id;
 
@@ -512,9 +426,9 @@
       else anyAuto = true;
     }
 
-    const profListHtml = visibleProfs.length === 0
-      ? '<div class="dh-hint" style="padding:12px">暂无匹配的浏览器环境</div>'
-      : visibleProfs.map((prof) => {
+    const profListHtml = allProfs.length === 0
+      ? '<div class="dh-hint" style="padding:12px">暂无可绑定环境</div>'
+      : allProfs.map((prof) => {
           const checked = Object.prototype.hasOwnProperty.call(poolState.selectedProfiles, prof.id);
           const chosenNode = checked ? (poolState.selectedProfiles[prof.id] || "") : "";
           const curBinding = poolState.bindings[prof.id];
@@ -541,7 +455,7 @@
                 <select class="select dh-prof-node-select ${isWarn ? "is-warn" : ""}" data-dh-prof-node="${safeEsc(prof.id)}" ${busy ? "disabled" : ""}>
                   ${draftOpts.map((o) => {
                     const c = assignCounts.get(o.id) || 0;
-                    const suffix = c > 0 ? ` (${c}窗)` : "";
+                    const suffix = c > 0 ? ` (${c})` : "";
                     return `<option value="${safeEsc(o.id)}" ${chosenNode === o.id ? "selected" : ""}>${safeEsc(o.label + suffix)}</option>`;
                   }).join("")}
                   <option value="" ${!chosenNode ? "selected" : ""}>自动分配（不建议）</option>
@@ -552,14 +466,15 @@
         }).join("");
 
     root.innerHTML = `
+      <h1 class="dh-page-title">路由器代理池（多对多绑定）</h1>
       ${relayHtml}
+      ${poolTabsHtml}
       <div class="dh-card" style="display:flex;flex-direction:column;gap:12px">
-        ${poolTabsHtml}
         <div class="dh-pool-grid">
           <div class="dh-col">
             <div>
               <label class="dh-field-label" for="dhPoolNameInput">代理池名称</label>
-              <input class="input" id="dhPoolNameInput" maxlength="48" placeholder="例如：小红书美西池 / 默认代理池" value="${safeEsc(poolState.nameDraft)}" ${busy ? "disabled" : ""}>
+              <input class="input" id="dhPoolNameInput" maxlength="48" placeholder="例如：默认代理池" value="${safeEsc(poolState.nameDraft)}" ${busy ? "disabled" : ""}>
             </div>
 
             <div class="dh-source-box">
@@ -572,12 +487,7 @@
                     手动节点 (${manualLines.length})
                   </button>
                 </div>
-                <div class="dh-source-actions">
-                  <select class="select" id="dhTestTarget" style="height:30px;font-size:12px;width:auto;padding-inline:8px 24px" ${busy ? "disabled" : ""}>
-                    ${poolState.testTargets.map((t) => `<option value="${safeEsc(t.key)}" ${poolState.testTargetKey === t.key ? "selected" : ""}>${safeEsc(t.label)}</option>`).join("")}
-                  </select>
-                  <button type="button" class="btn small" id="dhPoolTestBtn" ${busy ? "disabled" : ""}>${poolState.testing ? "测速中…" : "测速"}</button>
-                </div>
+                <button type="button" class="btn small" id="dhPoolTestBtn" ${busy ? "disabled" : ""}>${poolState.testing ? "测速中…" : "测速"}</button>
               </div>
               ${sourceBodyHtml}
             </div>
@@ -585,17 +495,17 @@
             <div style="display:flex;flex-direction:column;gap:6px">
               <label class="dh-check-row">
                 <input type="checkbox" id="dhBypassTun" ${poolState.bypassTunDraft ? "checked" : ""} ${busy ? "disabled" : ""}>
-                <span>当前代理池绕过系统 TUN 直连节点（避免与 Clash / 小火箭双层代理）</span>
+                <span>绕过系统 TUN 直连节点（避免与小火箭/Clash 双层代理）</span>
               </label>
               <label class="dh-check-row">
                 <input type="checkbox" id="dhDynamicRotating" ${poolState.dynamicRotatingDraft ? "checked" : ""} ${busy ? "disabled" : ""}>
-                <span>动态轮换模式（按连接/会话自动换 IP，适配住宅动态代理）</span>
+                <span>动态轮换模式（按连接自动换 IP，适配住宅动态代理）</span>
               </label>
             </div>
 
             <div>
-              <label class="dh-field-label" for="dhPoolTzInput">联动默认时区（可选，新绑定环境自动应用）</label>
-              <input class="input" id="dhPoolTzInput" maxlength="64" placeholder="如 America/Los_Angeles 或 Asia/Shanghai" value="${safeEsc(poolState.timezoneDraft)}" ${busy ? "disabled" : ""}>
+              <label class="dh-field-label" for="dhPoolTzInput">联动默认时区（可选）</label>
+              <input class="input" id="dhPoolTzInput" maxlength="64" placeholder="如 America/Los_Angeles（新绑定环境自动应用）" value="${safeEsc(poolState.timezoneDraft)}" ${busy ? "disabled" : ""}>
               <div class="dh-tz-chips" style="margin-top:6px">
                 ${TZ_PRESETS.map(([lbl, val]) => `<button type="button" class="dh-tz-chip" data-dh-tz="${safeEsc(val)}" ${busy ? "disabled" : ""}>${safeEsc(lbl)}</button>`).join("")}
               </div>
@@ -612,8 +522,6 @@
               </div>
             </div>
 
-            <input class="input" id="dhProfSearchInput" type="search" placeholder="筛选环境名称或备注…" value="${safeEsc(poolState.profSearch)}" style="height:32px;font-size:12.5px">
-
             ${draftOpts.length > 0 ? `
               <div class="dh-inline-row">
                 <select class="select" id="dhBatchNodeSelect" style="flex:1;height:30px;font-size:12px" ${busy ? "disabled" : ""}>
@@ -625,18 +533,20 @@
             ` : ""}
 
             ${anyAuto && !poolState.dynamicRotatingDraft && selectedIds.length > 0
-              ? '<div class="dh-warn-box">不建议自动分配：节点增减可能导致环境 IP 漂移，建议点击「智能均分」或手动为每个环境固定节点。</div>'
+              ? '<div class="dh-warn-box">不建议自动分配：节点增减可能导致 IP 漂移，推荐手动固定节点或点击「智能均分」。</div>'
               : ""}
 
             <div class="dh-prof-list">${profListHtml}</div>
-            <div class="dh-hint">已取消自动故障切直连：环境固定走所选节点，节点禁用或不可用时启动会直接拦截报错，绝不泄露本机真实 IP。</div>
+            <div class="dh-hint">环境固定走所选节点，节点不通或被禁用时报错拦截，不切 IP、不走直连。</div>
           </div>
         </div>
 
         ${poolState.poolErr ? `<div class="proxy-check-pill err">${safeEsc(poolState.poolErr)}</div>` : ""}
 
         <div class="dh-footer-bar">
-          <span class="dh-hint">${poolState.activePoolId ? "修改节点或环境分配后点击右侧「保存代理池」立即生效" : "填写名称并添加订阅或手动节点后保存"}</span>
+          <div>
+            ${poolState.activePoolId ? `<button type="button" class="btn small danger" id="dhDeletePoolBtn" ${busy ? "disabled" : ""}>删除代理池</button>` : ""}
+          </div>
           <button type="button" class="btn primary" id="dhSavePoolBtn" ${busy ? "disabled" : ""}>${poolState.saving ? "保存中…" : "保存代理池"}</button>
         </div>
       </div>
@@ -646,7 +556,6 @@
   }
 
   function bindWorkspaceEvents(root) {
-    // Relay events
     const rChk = root.querySelector("#dhRelayEnabled");
     if (rChk) rChk.onchange = () => { poolState.relayEnabled = rChk.checked; poolState.relayMsg = ""; poolState.relayErr = ""; renderProxyPoolWorkspace(); };
     const rPool = root.querySelector("#dhRelayPoolSelect");
@@ -657,8 +566,6 @@
     if (rManual) rManual.oninput = () => { poolState.relayManualUrl = rManual.value; };
     const rBypass = root.querySelector("#dhRelayBypassTun");
     if (rBypass) rBypass.onchange = () => { poolState.relayBypassTun = rBypass.checked; };
-    const rIpv6 = root.querySelector("#dhRelayIpv6");
-    if (rIpv6) rIpv6.onchange = () => { poolState.relayEnableIpv6 = rIpv6.checked; };
     const rSave = root.querySelector("#dhRelaySaveBtn");
     if (rSave) {
       rSave.onclick = async () => {
@@ -675,13 +582,12 @@
               node_id: poolState.relayNodeId,
               manual_url: poolState.relayManualUrl.trim(),
               bypass_tun: poolState.relayBypassTun,
-              enable_ipv6: poolState.relayEnableIpv6,
+              enable_ipv6: false,
             }),
           });
           poolState.relay = res.relay || poolState.relay;
-          poolState.runtime = res.runtime || poolState.runtime;
           syncRelayDraftFromState();
-          poolState.relayMsg = poolState.relayEnabled ? "全局前置线路已保存并同步到 sing-box" : "已关闭全局前置线路";
+          poolState.relayMsg = poolState.relayEnabled ? "全局前置线路已保存" : "已关闭全局前置线路";
           toast(poolState.relayMsg);
         } catch (err) {
           poolState.relayErr = err.message || "保存前置线路失败";
@@ -692,7 +598,6 @@
       };
     }
 
-    // Pool tab switching
     root.querySelectorAll("[data-dh-pool]").forEach((btn) => {
       btn.onclick = () => {
         const target = poolState.pools.find((p) => p.id === btn.dataset.dhPool);
@@ -725,7 +630,6 @@
       };
     }
 
-    // Pool fields
     const nameIn = root.querySelector("#dhPoolNameInput");
     if (nameIn) nameIn.oninput = () => { poolState.nameDraft = nameIn.value; };
     const subUrlIn = root.querySelector("#dhSubUrlInput");
@@ -746,18 +650,14 @@
     if (bpChk) bpChk.onchange = () => { poolState.bypassTunDraft = bpChk.checked; };
     const dynChk = root.querySelector("#dhDynamicRotating");
     if (dynChk) dynChk.onchange = () => { poolState.dynamicRotatingDraft = dynChk.checked; renderProxyPoolWorkspace(); };
-    const tgtSel = root.querySelector("#dhTestTarget");
-    if (tgtSel) tgtSel.onchange = () => { poolState.testTargetKey = tgtSel.value; };
 
     root.querySelectorAll("[data-dh-tab]").forEach((btn) => {
       btn.onclick = () => { poolState.sourceTab = btn.dataset.dhTab; renderProxyPoolWorkspace(); };
     });
-
     root.querySelectorAll("[data-dh-tz]").forEach((btn) => {
       btn.onclick = () => { poolState.timezoneDraft = btn.dataset.dhTz; renderProxyPoolWorkspace(); };
     });
 
-    // Fetch subscription
     const fetchBtn = root.querySelector("#dhSubFetchBtn");
     if (fetchBtn) {
       fetchBtn.onclick = async () => {
@@ -787,7 +687,6 @@
       };
     }
 
-    // Sub node selection actions
     const filterTerms = () =>
       poolState.subFilterDraft.split(/[|,，\s]+/).map((s) => s.trim().toLowerCase()).filter(Boolean);
     const matchBtn = root.querySelector("#dhSubMatchBtn");
@@ -830,49 +729,6 @@
       };
     });
 
-    // Single node exit-IP probe
-    root.querySelectorAll("[data-dh-probe-sub]").forEach((btn) => {
-      btn.onclick = async () => {
-        const nid = btn.dataset.dhProbeSub;
-        const node = poolState.subNodes.find((x) => x.id === nid);
-        if (!node) return;
-        poolState.probingNodeId = nid;
-        renderProxyPoolWorkspace();
-        try {
-          const res = await api("/proxy-pools/probe-node", {
-            method: "POST",
-            body: JSON.stringify({
-              pool_id: poolState.activePoolId,
-              node_id: nid,
-              node,
-              bypass_tun: poolState.bypassTunDraft,
-            }),
-          });
-          if (res.status === "ok" || res.status === "slow") {
-            poolState.subLatencies[nid] = {
-              ...(poolState.subLatencies[nid] || {}),
-              ok: true,
-              latency_ms: res.latency_ms,
-              exit_ip: res.exit_ip,
-              country: res.country,
-              timezone: res.timezone,
-              purity_score: res.purity_score,
-            };
-            toast(`${node.name} → ${res.exit_ip} (${res.country || ""} · ${res.latency_ms}ms)`);
-          } else {
-            poolState.subLatencies[nid] = { ok: false, latency_ms: 0, message: res.error || "探测失败" };
-            toast(`探测失败：${res.error || res.status}`, true);
-          }
-        } catch (err) {
-          toast(err.message, true);
-        } finally {
-          poolState.probingNodeId = "";
-          renderProxyPoolWorkspace();
-        }
-      };
-    });
-
-    // Batch speed test
     const testBtn = root.querySelector("#dhPoolTestBtn");
     if (testBtn) {
       testBtn.onclick = async () => {
@@ -893,9 +749,9 @@
               mode,
               nodes: mode === "sub" ? enabledNodes : [],
               manual_lines: mode === "manual" ? manLines : [],
-              target_key: poolState.testTargetKey,
+              target_key: "generic",
               bypass_tun: poolState.bypassTunDraft,
-              enable_ipv6: poolState.relayEnableIpv6,
+              enable_ipv6: false,
             }),
           });
           if (mode === "sub") {
@@ -921,15 +777,6 @@
       };
     }
 
-    // Right column profile binding events
-    const pSearch = root.querySelector("#dhProfSearchInput");
-    if (pSearch) pSearch.oninput = () => {
-      const pos = pSearch.selectionStart;
-      poolState.profSearch = pSearch.value;
-      renderProxyPoolWorkspace();
-      const again = document.getElementById("dhProfSearchInput");
-      if (again) { again.focus(); try { again.setSelectionRange(pos, pos); } catch {} }
-    };
     const pAll = root.querySelector("#dhProfAllBtn");
     if (pAll) pAll.onclick = () => {
       const defNode = buildDraftNodeOptions()[0]?.id || "";
@@ -984,7 +831,6 @@
         const pid = chk.dataset.dhProfCheck;
         if (chk.checked) {
           const opts = buildDraftNodeOptions();
-          // Pick least-loaded node by default
           const counts = new Map(opts.map((o) => [o.id, 0]));
           Object.values(poolState.selectedProfiles).forEach((nid) => {
             if (counts.has(nid)) counts.set(nid, counts.get(nid) + 1);
@@ -1009,7 +855,6 @@
       };
     });
 
-    // Save pool
     const saveBtn = root.querySelector("#dhSavePoolBtn");
     if (saveBtn) {
       saveBtn.onclick = async () => {
@@ -1039,7 +884,7 @@
             }),
           });
           poolState.activePoolId = saved.id;
-          toast(`代理池「${saved.name}」已保存，已绑定 ${bindingsList.length} 个环境`);
+          toast(`代理池「${saved.name}」已保存`);
           await refreshProxyPools({ preserveDraft: false });
           if (typeof refresh === "function") await refresh({ silent: true });
         } catch (err) {
@@ -1053,7 +898,7 @@
     }
   }
 
-  /* ---------------- 2. 窗口列表代理列展示（hook core.js proxyLabel） ---------------- */
+  /* ---------------- 2. 窗口列表代理列展示 ---------------- */
   window.proxyPoolLabel = function proxyPoolLabel(p) {
     const b = p?.proxy_pool_binding;
     if (!b || !b.pool_id) return null;
@@ -1075,122 +920,106 @@
     };
   };
 
-  /* ---------------- 3. 升级行内「修改代理」弹窗 (#quickProxyMask) ---------------- */
+  /* ---------------- 3. 叠号同款清爽「修改代理」弹窗 ---------------- */
   function enhanceQuickProxyModal() {
     const mask = document.getElementById("quickProxyMask");
     if (!mask || mask.dataset.dhEnhanced) return;
     mask.dataset.dhEnhanced = "1";
+    mask.classList.add("dh-clean-qp");
 
-    const tabs = mask.querySelector(".proxy-mode-tabs");
-    if (tabs) {
-      const lbl = document.createElement("label");
-      lbl.innerHTML = '<input type="radio" name="qpSource" value="router_pool" id="qpSourceRouterPool">路由器代理池（叠号模式）';
-      tabs.prepend(lbl);
-    }
-
-    const typeRow = document.getElementById("qpTypeRow");
-    const routerBox = document.createElement("div");
-    routerBox.id = "qpRouterPoolBox";
-    routerBox.className = "dh-qp-section";
-    routerBox.hidden = true;
-    routerBox.innerHTML = `
+    const body = mask.querySelector(".body");
+    const statusEl = document.getElementById("qpCheckStatus");
+    const wrap = document.createElement("div");
+    wrap.id = "dhQpWrap";
+    wrap.className = "dh-qp-wrap";
+    wrap.innerHTML = `
       <div class="field">
-        <label for="qpRouterPoolSelect">选择路由器代理池</label>
-        <select class="select" id="qpRouterPoolSelect"></select>
+        <label for="dhQpModeSelect">代理方式（绑定代理池或使用独立代理）</label>
+        <select class="select" id="dhQpModeSelect"></select>
       </div>
-      <div class="field">
-        <label for="qpRouterNodeSelect">池内固定节点（推荐固定，避免 IP 漂移）</label>
-        <div class="dh-inline-row">
-          <select class="select" id="qpRouterNodeSelect" style="flex:1"></select>
-          <button type="button" class="btn small" id="qpRotateSessionBtn" hidden>换 IP</button>
+
+      <div id="dhQpPoolWrap" hidden>
+        <div class="field">
+          <label for="dhQpNodeSelect">池内指定节点（推荐手动固定）</label>
+          <div class="dh-inline-row">
+            <select class="select" id="dhQpNodeSelect" style="flex:1"></select>
+            <button type="button" class="btn small" id="dhQpRotateBtn" hidden>换 IP</button>
+          </div>
+        </div>
+        <div class="dh-hint" style="margin-top:6px">固定节点后该窗口优先走所选节点；若节点不可用将拦截直连，绝不泄露本机 IP。</div>
+      </div>
+
+      <div id="dhQpManualWrap" style="display:flex;flex-direction:column;gap:10px" hidden>
+        <div class="field">
+          <label for="dhQpManualInput">独立代理（HTTP / HTTPS / SOCKS5，留空使用系统网络）</label>
+          <input class="input mono" id="dhQpManualInput" dir="ltr" spellcheck="false"
+            placeholder="http:// / https:// / socks5://user:pass@ip:port（也可粘贴 curl 或 ip:port:user:pass）">
+        </div>
+        <div class="field">
+          <label for="dhQpRelayMode">前置代理</label>
+          <select class="select" id="dhQpRelayMode">
+            <option value="system">跟随系统代理（默认）</option>
+            <option value="none">无（直连落地 IP，不走系统代理）</option>
+            <option value="relay">经前置线路中转（全局 / 窗口专属）</option>
+          </select>
+        </div>
+        <div class="field" id="dhQpRelayUrlWrap" hidden>
+          <input class="input mono" id="dhQpRelayUrlInput" dir="ltr" spellcheck="false"
+            placeholder="窗口专属前置（留空走全局前置）：http:// / socks5:// / vless:// / trojan:// / ss://...">
+          <div class="dh-hint" style="margin-top:4px">留空则沿用「代理 IP」页配置的全局前置线路。</div>
         </div>
       </div>
-      <div class="dh-hint" id="qpRouterHint">固定节点后该窗口优先走所选节点；若节点被禁用或移除，启动将拦截直连以防泄露真实 IP。</div>
     `;
-    if (typeRow && typeRow.parentNode) {
-      typeRow.parentNode.insertBefore(routerBox, typeRow);
+    if (body && statusEl) {
+      body.insertBefore(wrap, statusEl);
+    } else if (body) {
+      body.prepend(wrap);
     }
 
-    // Add per-profile relay mode inside custom proxy section
-    const smartWrap = document.getElementById("qpSmartWrap");
-    const relayRow = document.createElement("div");
-    relayRow.id = "qpDiehaoRelayBox";
-    relayRow.className = "dh-qp-section";
-    relayRow.style.marginTop = "4px";
-    relayRow.hidden = true;
-    relayRow.innerHTML = `
-      <div class="field">
-        <label for="qpRelayModeSelect">前置线路（落地代理中转方式）</label>
-        <select class="select" id="qpRelayModeSelect">
-          <option value="system">跟随系统代理（默认）</option>
-          <option value="none">无（直连落地代理，不走系统代理）</option>
-          <option value="relay">经 sing-box 前置线路中转（全局 / 本窗口专属）</option>
-        </select>
-      </div>
-      <div class="field" id="qpRelayCustomWrap" hidden>
-        <label for="qpRelayCustomUrl">窗口专属前置（留空沿用全局前置，支持 vless / trojan / ss / hy2 / http / socks5）</label>
-        <input class="input mono" id="qpRelayCustomUrl" dir="ltr" spellcheck="false" placeholder="留空走全局前置，或粘贴 vless:// / trojan:// / socks5://...">
-      </div>
-    `;
-    if (smartWrap && smartWrap.parentNode) {
-      smartWrap.parentNode.insertBefore(relayRow, smartWrap.nextSibling);
-    }
-
-    function populateRouterNodes() {
-      const pid = $("qpRouterPoolSelect").value;
-      const pool = poolState.pools.find((x) => x.id === pid);
-      const nodeSel = $("qpRouterNodeSelect");
+    function populateQpNodes(pendingNodeId) {
+      const poolId = $("dhQpModeSelect").value;
+      const pool = poolState.pools.find((x) => x.id === poolId);
+      const sel = $("dhQpNodeSelect");
       const usage = pool ? countNodeUsageAcrossProfiles(pool.id) : new Map();
       const opts = pool ? buildPoolNodeOptions(pool) : [];
-      const prevVal = nodeSel.dataset.pendingValue || nodeSel.value || "";
-      nodeSel.dataset.pendingValue = "";
-      nodeSel.innerHTML = opts.length
+      sel.innerHTML = opts.length
         ? opts.map((o) => {
             const c = usage.get(o.id) || 0;
             return `<option value="${safeEsc(o.id)}">${safeEsc(o.label + (c ? `（已绑 ${c} 窗）` : ""))}</option>`;
           }).join("") + '<option value="">自动分配（不建议）</option>'
         : '<option value="">该代理池暂无可用节点</option>';
-      if (prevVal && [...nodeSel.options].some((o) => o.value === prevVal)) {
-        nodeSel.value = prevVal;
+      if (pendingNodeId && [...sel.options].some((o) => o.value === pendingNodeId)) {
+        sel.value = pendingNodeId;
       } else if (opts.length) {
-        nodeSel.value = opts[0].id;
+        sel.value = opts[0].id;
       }
-      const curOpt = opts.find((o) => o.id === nodeSel.value);
-      $("qpRotateSessionBtn").hidden = !(curOpt && curOpt.hasSession);
+      const cur = opts.find((o) => o.id === sel.value);
+      $("dhQpRotateBtn").hidden = !(cur && cur.hasSession);
     }
 
-    function syncEnhancedLayout() {
-      const isRouter = Boolean($("qpSourceRouterPool")?.checked);
-      routerBox.hidden = !isRouter;
-      const hideIds = ["qpTypeRow", "qpDirectCard", "qpSmartWrap", "qpRefreshUrlRow"];
-      if (isRouter) {
-        hideIds.forEach((id) => { const el = $(id); if (el) el.hidden = true; });
-        relayRow.hidden = true;
-        const lblSpan = $("qpTestBtn")?.querySelector("span");
-        if (lblSpan) lblSpan.textContent = "测速查IP";
-      } else {
-        if ($("qpTypeRow")) $("qpTypeRow").hidden = false;
-        if (typeof syncQuickProxyLayout === "function") syncQuickProxyLayout();
-        const isCustomNonDirect = $("qpSourceCustom")?.checked && $("qpType")?.value !== "direct";
-        relayRow.hidden = !isCustomNonDirect;
-        $("qpRelayCustomWrap").hidden = $("qpRelayModeSelect").value !== "relay";
-      }
+    function syncQpView() {
+      const poolId = $("dhQpModeSelect").value;
+      const isPool = Boolean(poolId);
+      $("dhQpPoolWrap").hidden = !isPool;
+      $("dhQpManualWrap").hidden = isPool;
+      $("dhQpRelayUrlWrap").hidden = isPool || $("dhQpRelayMode").value !== "relay";
+      const testSpan = $("qpTestBtn")?.querySelector("span");
+      if (testSpan) testSpan.textContent = "测速查IP";
     }
 
-    $("qpSourceRouterPool").addEventListener("change", syncEnhancedLayout);
-    $("qpSourceCustom")?.addEventListener("change", syncEnhancedLayout);
-    $("qpSourcePool")?.addEventListener("change", syncEnhancedLayout);
-    $("qpType")?.addEventListener("change", syncEnhancedLayout);
-    $("qpRouterPoolSelect").addEventListener("change", populateRouterNodes);
-    $("qpRouterNodeSelect").addEventListener("change", () => {
-      const pool = poolState.pools.find((x) => x.id === $("qpRouterPoolSelect").value);
+    $("dhQpModeSelect").onchange = () => {
+      if ($("dhQpModeSelect").value) populateQpNodes("");
+      syncQpView();
+    };
+    $("dhQpNodeSelect").onchange = () => {
+      const pool = poolState.pools.find((x) => x.id === $("dhQpModeSelect").value);
       const opts = pool ? buildPoolNodeOptions(pool) : [];
-      const curOpt = opts.find((o) => o.id === $("qpRouterNodeSelect").value);
-      $("qpRotateSessionBtn").hidden = !(curOpt && curOpt.hasSession);
-    });
-    $("qpRelayModeSelect").addEventListener("change", syncEnhancedLayout);
+      const cur = opts.find((o) => o.id === $("dhQpNodeSelect").value);
+      $("dhQpRotateBtn").hidden = !(cur && cur.hasSession);
+    };
+    $("dhQpRelayMode").onchange = syncQpView;
 
-    $("qpRotateSessionBtn").addEventListener("click", async () => {
+    $("dhQpRotateBtn").onclick = async () => {
       if (!quickProxyProfileId) return;
       try {
         await api(`/profiles/${encodeURIComponent(quickProxyProfileId)}/rotate-session`, { method: "POST" });
@@ -1198,9 +1027,8 @@
       } catch (err) {
         toast(err.message, true);
       }
-    });
+    };
 
-    // Wrap global openQuickProxyModal so it pre-populates router pool & relay state
     const origOpen = window.openQuickProxyModal;
     if (typeof origOpen === "function") {
       window.openQuickProxyModal = function patchedOpenQuickProxyModal(profileId, seqLabel = "") {
@@ -1208,75 +1036,90 @@
         const p = (state.profiles || []).find((x) => x.id === profileId);
         const b = p?.proxy_pool_binding || poolState.bindings[profileId] || null;
 
-        const poolSel = $("qpRouterPoolSelect");
-        poolSel.innerHTML = poolState.pools.length
-          ? poolState.pools.map((pl) => `<option value="${safeEsc(pl.id)}">${safeEsc(pl.name)}${pl.dynamic_rotating ? " [动态]" : ""}</option>`).join("")
-          : '<option value="">尚未创建代理池（请先到「代理 IP」页创建）</option>';
+        const modeSel = $("dhQpModeSelect");
+        modeSel.innerHTML =
+          '<option value="">不使用代理池（独立代理 / 系统直连）</option>' +
+          poolState.pools
+            .map((pl) => `<option value="${safeEsc(pl.id)}">代理池 · ${safeEsc(pl.name)}${pl.dynamic_rotating ? " [动态]" : ""}</option>`)
+            .join("");
 
         if (b && b.pool_id && poolState.pools.some((pl) => pl.id === b.pool_id)) {
-          $("qpSourceRouterPool").checked = true;
-          poolSel.value = b.pool_id;
-          $("qpRouterNodeSelect").dataset.pendingValue = b.node_id || "";
-          populateRouterNodes();
+          modeSel.value = b.pool_id;
+          populateQpNodes(b.node_id || "");
+          $("dhQpManualInput").value = "";
+          $("dhQpRelayMode").value = "system";
+          $("dhQpRelayUrlInput").value = "";
         } else {
-          if (poolState.pools.length) {
-            poolSel.value = poolState.pools[0].id;
-            populateRouterNodes();
+          modeSel.value = "";
+          const saved = p?.proxy?.id ? (state.proxies || []).find((x) => x.id === p.proxy.id) || p.proxy : null;
+          if (saved && saved.host && saved.port) {
+            const auth = saved.username ? `${saved.username}${saved.has_password ? ":••••" : ""}@` : "";
+            $("dhQpManualInput").value = `${saved.protocol || "http"}://${auth}${saved.host}:${saved.port}`;
+            $("dhQpManualInput").dataset.savedProxyId = saved.id || "";
+          } else {
+            $("dhQpManualInput").value = "";
+            $("dhQpManualInput").dataset.savedProxyId = "";
           }
-          $("qpRelayModeSelect").value = b?.via_relay ? "relay" : b?.skip_system_proxy ? "none" : "system";
-          $("qpRelayCustomUrl").value = b?.relay_url || "";
+          $("dhQpRelayMode").value = b?.via_relay ? "relay" : b?.skip_system_proxy ? "none" : "system";
+          $("dhQpRelayUrlInput").value = b?.relay_url || "";
         }
-        syncEnhancedLayout();
+        syncQpView();
       };
     }
 
-    // Intercept Test button in capture phase when router pool or sing-box relay is selected
+    // Intercept Test button cleanly
     const testBtn = document.getElementById("qpTestBtn");
     if (testBtn) {
       testBtn.addEventListener("click", async (ev) => {
-        const isRouter = Boolean($("qpSourceRouterPool")?.checked);
-        const isCustomRelay = Boolean(
-          $("qpSourceCustom")?.checked && $("qpType")?.value !== "direct" && $("qpRelayModeSelect")?.value === "relay"
-        );
-        if (!isRouter && !isCustomRelay) return;
-
         ev.stopImmediatePropagation();
         ev.preventDefault();
         const status = $("qpCheckStatus");
+        const poolId = $("dhQpModeSelect").value;
+        const manualText = $("dhQpManualInput").value.trim();
+
         testBtn.disabled = true;
         status.hidden = false;
         status.className = "proxy-check-pill";
-        status.textContent = "正在通过 sing-box 探测真实出口 IP 与纯净度…";
+        status.textContent = "正在探测出口 IP 与延迟…";
         try {
-          let payload;
-          if (isRouter) {
-            const poolId = $("qpRouterPoolSelect").value;
-            const nodeId = $("qpRouterNodeSelect").value;
-            if (!poolId) throw new Error("请先在「代理 IP」页创建路由器代理池");
-            payload = {
-              pool_id: poolId,
-              node_id: nodeId || null,
-              channel: $("qpChannel").value,
-              exclude_profile_id: quickProxyProfileId || null,
-            };
+          if (poolId) {
+            const res = await api("/proxy-pools/probe-node", {
+              method: "POST",
+              body: JSON.stringify({
+                pool_id: poolId,
+                node_id: $("dhQpNodeSelect").value || null,
+                channel: "ipinfo",
+                exclude_profile_id: quickProxyProfileId || null,
+              }),
+            });
+            renderProbeResult(status, res, false);
+            await refreshProxyPools({ preserveDraft: true });
+          } else if (!manualText) {
+            const res = await loadDirectIp("ipinfo");
+            renderProbeResult(status, res, true);
+          } else if ($("dhQpRelayMode").value === "relay") {
+            const res = await api("/proxy-pools/probe-node", {
+              method: "POST",
+              body: JSON.stringify({
+                raw_url: manualText,
+                via_relay: true,
+                relay_url: $("dhQpRelayUrlInput").value.trim() || null,
+                channel: "ipinfo",
+                exclude_profile_id: quickProxyProfileId || null,
+              }),
+            });
+            renderProbeResult(status, res, false);
           } else {
-            const host = $("qpHost").value.trim();
-            const port = Number($("qpPort").value);
-            if (!host || !port) throw new Error("请填写落地代理主机与端口");
-            const u = $("qpUser").value.trim();
-            const pw = $("qpPass").value;
-            const auth = u ? `${encodeURIComponent(u)}:${encodeURIComponent(pw || "")}@` : "";
-            payload = {
-              raw_url: `${$("qpType").value}://${auth}${host}:${port}`,
-              via_relay: true,
-              relay_url: $("qpRelayCustomUrl").value.trim() || null,
-              channel: $("qpChannel").value,
-              exclude_profile_id: quickProxyProfileId || null,
-            };
+            const res = await api("/proxies/test", {
+              method: "POST",
+              body: JSON.stringify({
+                text: manualText,
+                channel: "ipinfo",
+                exclude_profile_id: quickProxyProfileId || null,
+              }),
+            });
+            renderProbeResult(status, res, false);
           }
-          const res = await api("/proxy-pools/probe-node", { method: "POST", body: JSON.stringify(payload) });
-          renderProbeResult(status, res, false);
-          if (isRouter) await refreshProxyPools({ preserveDraft: true });
         } catch (err) {
           status.className = "proxy-check-pill err";
           status.textContent = err.message;
@@ -1286,105 +1129,90 @@
       }, true);
     }
 
-    // Intercept Confirm button in capture phase for router pool or relay metadata
+    // Intercept Confirm button cleanly
     const confirmBtn = document.getElementById("qpConfirmBtn");
     if (confirmBtn) {
       confirmBtn.addEventListener("click", async (ev) => {
         if (!quickProxyProfileId) return;
-        const isRouter = Boolean($("qpSourceRouterPool")?.checked);
-        if (isRouter) {
-          ev.stopImmediatePropagation();
-          ev.preventDefault();
-          const poolId = $("qpRouterPoolSelect").value;
-          const nodeId = $("qpRouterNodeSelect").value;
-          if (!poolId) return toast("请先选择代理池", true);
-          confirmBtn.disabled = true;
-          confirmBtn.textContent = "保存中…";
-          try {
-            await api(`/profiles/${encodeURIComponent(quickProxyProfileId)}/pool-binding`, {
+        ev.stopImmediatePropagation();
+        ev.preventDefault();
+
+        const targetId = quickProxyProfileId;
+        const poolId = $("dhQpModeSelect").value;
+        confirmBtn.disabled = true;
+        confirmBtn.textContent = "保存中…";
+        try {
+          if (poolId) {
+            await api(`/profiles/${encodeURIComponent(targetId)}/pool-binding`, {
               method: "PUT",
-              body: JSON.stringify({ pool_id: poolId, node_id: nodeId || null }),
+              body: JSON.stringify({
+                pool_id: poolId,
+                node_id: $("dhQpNodeSelect").value || null,
+              }),
             });
             closeModal("quickProxyMask");
             await refreshProxyPools({ preserveDraft: true });
             if (typeof refresh === "function") await refresh();
-            toast("已绑定到路由器代理池");
-          } catch (err) {
-            toast(err.message, true);
-          } finally {
-            confirmBtn.disabled = false;
-            confirmBtn.textContent = "确定";
-          }
-          return;
-        }
-
-        // For custom proxy mode with non-default relay mode ('relay' or 'none'), handle sequentially with zero race
-        if ($("qpSourceCustom")?.checked && $("qpType")?.value !== "direct") {
-          const relayMode = $("qpRelayModeSelect").value;
-          if (relayMode === "relay" || relayMode === "none") {
-            ev.stopImmediatePropagation();
-            ev.preventDefault();
-            const host = $("qpHost").value.trim();
-            const port = Number($("qpPort").value);
-            if (!host || !port) return toast("请填写代理主机和端口", true);
-            const relayUrl = $("qpRelayCustomUrl").value.trim();
-            const targetId = quickProxyProfileId;
-            confirmBtn.disabled = true;
-            confirmBtn.textContent = "保存中…";
-            try {
+            toast("已绑定到代理池");
+          } else {
+            const manualText = $("dhQpManualInput").value.trim();
+            const relayMode = $("dhQpRelayMode").value;
+            const relayUrl = $("dhQpRelayUrlInput").value.trim();
+            if (!manualText) {
               await api(`/profiles/${encodeURIComponent(targetId)}/proxy`, {
                 method: "PUT",
-                body: JSON.stringify({
-                  mode: "custom",
-                  name: $("qpName").value.trim() || null,
-                  protocol: $("qpType").value,
-                  host,
-                  port,
-                  username: $("qpUser").value.trim() || null,
-                  password: $("qpPass").value || null,
-                  refresh_url: ($("qpRefreshUrl")?.value || "").trim(),
-                  auto_refresh: Boolean($("qpAutoRefresh")?.checked),
-                  channel: $("qpChannel").value,
-                  auto_check: false,
-                }),
+                body: JSON.stringify({ mode: "direct", channel: "ipinfo" }),
               });
-              await api(`/profiles/${encodeURIComponent(targetId)}/pool-binding`, {
+              closeModal("quickProxyMask");
+              await refreshProxyPools({ preserveDraft: true });
+              if (typeof refresh === "function") await refresh();
+              toast("已切换为系统直连");
+            } else {
+              // If user kept the masked existing proxy untouched, reuse its proxy_id
+              const savedId = $("dhQpManualInput").dataset.savedProxyId || "";
+              const keepExisting = Boolean(savedId && manualText.includes(":••••@"));
+              await api(`/profiles/${encodeURIComponent(targetId)}/proxy`, {
                 method: "PUT",
-                body: JSON.stringify({
-                  pool_id: null,
-                  via_relay: relayMode === "relay",
-                  relay_url: relayMode === "relay" ? (relayUrl || null) : null,
-                  skip_system_proxy: relayMode === "none",
-                }),
+                body: JSON.stringify(
+                  keepExisting
+                    ? { mode: "pool", proxy_id: savedId, channel: "ipinfo", auto_check: false }
+                    : { mode: "custom", text: manualText, channel: "ipinfo", auto_check: relayMode !== "relay" }
+                ),
               });
+              if (relayMode === "relay" || relayMode === "none") {
+                await api(`/profiles/${encodeURIComponent(targetId)}/pool-binding`, {
+                  method: "PUT",
+                  body: JSON.stringify({
+                    pool_id: null,
+                    via_relay: relayMode === "relay",
+                    relay_url: relayMode === "relay" ? (relayUrl || null) : null,
+                    skip_system_proxy: relayMode === "none",
+                  }),
+                });
+              }
               closeModal("quickProxyMask");
               await refreshProxies();
               await refreshProxyPools({ preserveDraft: true });
               if (typeof refresh === "function") await refresh();
-              toast(relayMode === "relay" ? "已保存代理（经 sing-box 前置线路中转）" : "已保存代理（直连落地，不走系统代理）");
-            } catch (err) {
-              toast(err.message, true);
-            } finally {
-              confirmBtn.disabled = false;
-              confirmBtn.textContent = "确定";
+              toast("代理已更新");
             }
           }
+        } catch (err) {
+          toast(err.message, true);
+        } finally {
+          confirmBtn.disabled = false;
+          confirmBtn.textContent = "确定";
         }
       }, true);
     }
   }
 
-  /* ---------------- Bootstrap ---------------- */
   function boot() {
     enhanceQuickProxyModal();
     refreshProxyPools();
-
-    // Re-sync right-column profile list whenever user navigates to Proxies page
     document.addEventListener("click", (e) => {
       const nav = e.target.closest?.('[data-page="proxies"], #navProxies');
-      if (nav) {
-        setTimeout(() => refreshProxyPools({ preserveDraft: true }), 80);
-      }
+      if (nav) setTimeout(() => refreshProxyPools({ preserveDraft: true }), 80);
     });
   }
 
