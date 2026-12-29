@@ -374,6 +374,10 @@ function countryNameZh(code) {
   }
 }
 function proxyLabel(p) {
+  if (typeof window.proxyPoolLabel === "function") {
+    const poolLbl = window.proxyPoolLabel(p);
+    if (poolLbl) return poolLbl;
+  }
   const globeIco = '<svg class="i" aria-hidden="true"><use href="#i-globe"/></svg>';
   if (!p?.proxy) {
     if (state.directIp?.exit_ip) {

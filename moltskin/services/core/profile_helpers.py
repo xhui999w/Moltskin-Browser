@@ -145,6 +145,15 @@ def _is_default_browser(profile_id: str) -> bool:
     return bool(raw and raw == str(profile_id))
 
 
+def _safe_proxy_pool_binding(profile_id: str) -> dict[str, Any] | None:
+    try:
+        from . import proxy_pools
+
+        return proxy_pools.get_profile_binding_summary(profile_id)
+    except Exception:  # noqa: BLE001
+        return None
+
+
 def serialize_profile(
     row: sqlite3.Row, *, plat_accounts: dict[str, dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
@@ -254,6 +263,7 @@ def serialize_profile(
             if row["proxy_id"]
             else None
         ),
+        "proxy_pool_binding": _safe_proxy_pool_binding(row["id"]),
         "last_session_id": row["last_session_id"],
         "last_opened_at": row["last_opened_at"],
         "task_checked_at": row["task_checked_at"] if "task_checked_at" in row.keys() else None,

@@ -834,29 +834,42 @@ def _launch_impl(
     headless = temporary_headless or config.FORCE_HEADLESS or bool(profile["headless"]) or bool(launch_settings["headless"])
     relay_mode = proxy_settings.normalize_relay_mode(launch_settings.get("proxy_relay_mode"), default="auto")
 
+    from . import proxy_pools as _proxy_pools
+
+    pool_meta: dict = {}
+    try:
+        proxy, pool_meta = _proxy_pools.resolve_profile_effective_proxy(profile_id, proxy)
+    except ValueError as exc:
+        raise LaunchError("PROXY_POOL_FAILED", str(exc), 422) from exc
+    if pool_meta.get("force_relay_off"):
+        relay_mode = "off"
+
     bridge = None
     try:
-        preproxy_port = proxy_settings.socks5_preproxy_port(proxy["protocol"], proxy["host"]) if proxy else None
-        needs_auth_bridge = bool(proxy and (proxy.get("username") or proxy.get("password")))
-        eff_relay_url, _ = proxy_settings.effective_relay_url()
-        needs_relay_bridge = bool(
-            proxy
-            and relay_mode != "off"
-            and not proxy_settings.is_local_or_non_global_host(str(proxy.get("host") or ""))
-            and (relay_mode == "always" or eff_relay_url)
-        )
-        if proxy and (needs_auth_bridge or needs_relay_bridge or preproxy_port is not None):
-            bridge = ProxyBridge(proxy, relay_mode=relay_mode).start()
-            _active_bridges[session_id] = bridge
-            proxy_server = bridge.url
+        if proxy and proxy.get("_managed_by_singbox"):
+            proxy_server = chromium_proxy_server(proxy)
         else:
-            proxy_server = chromium_proxy_server(proxy) if proxy else None
+            preproxy_port = proxy_settings.socks5_preproxy_port(proxy["protocol"], proxy["host"]) if proxy else None
+            needs_auth_bridge = bool(proxy and (proxy.get("username") or proxy.get("password")))
+            eff_relay_url, _ = proxy_settings.effective_relay_url()
+            needs_relay_bridge = bool(
+                proxy
+                and relay_mode != "off"
+                and not proxy_settings.is_local_or_non_global_host(str(proxy.get("host") or ""))
+                and (relay_mode == "always" or eff_relay_url)
+            )
+            if proxy and (needs_auth_bridge or needs_relay_bridge or preproxy_port is not None):
+                bridge = ProxyBridge(proxy, relay_mode=relay_mode).start()
+                _active_bridges[session_id] = bridge
+                proxy_server = bridge.url
+            else:
+                proxy_server = chromium_proxy_server(proxy) if proxy else None
     except (ValueError, OSError, ProxyBridgeError) as exc:
         if bridge is not None:
             _close_bridge(session_id)
         raise LaunchError("INVALID_CHROMIUM_PROXY", f"无法建立本地代理桥：{exc}", 422) from exc
 
-    effective_timezone = profile["browser_timezone"]
+    effective_timezone = profile["browser_timezone"] or pool_meta.get("pool_timezone") or ""
     effective_language = profile["browser_language"]
     locale_auto_flag = bool(profile["locale_auto"]) if "locale_auto" in profile.keys() else True
     resolved_auto_locale: tuple[str, str] | None = None

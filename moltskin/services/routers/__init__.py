@@ -13,6 +13,7 @@ from .kernels import router as kernels_router
 from .memory_pool import router as memory_pool_router
 from .page_control import router as page_control_router
 from .proxies import router as proxies_router
+from .proxy_pools import router as proxy_pools_router
 from .schedules import router as schedules_router
 from .sessions_logs import router as sessions_logs_router
 from .side_agent import router as side_agent_router
@@ -30,6 +31,7 @@ ALL_ROUTERS = (
     bitbrowser_compat_router,
     groups_router,
     proxies_router,
+    proxy_pools_router,
     sessions_logs_router,
     cookies_router,
     page_control_router,
@@ -59,6 +61,7 @@ __all__ = [
     "memory_pool_router",
     "page_control_router",
     "proxies_router",
+    "proxy_pools_router",
     "schedules_router",
     "sessions_logs_router",
     "side_agent_router",

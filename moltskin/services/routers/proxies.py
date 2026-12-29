@@ -714,6 +714,12 @@ def assign_profile_proxy(profile_id: str, payload: ProfileProxyAssignRequest):
             "UPDATE profiles SET proxy_id=?, updated_at=? WHERE id=?",
             (target_proxy_id, db.now(), profile_id),
         )
+    try:
+        from ..core import proxy_pools as _proxy_pools
+
+        _proxy_pools.clear_profile_pool_binding(profile_id)
+    except Exception:  # noqa: BLE001
+        pass
 
     if target_proxy_id and payload.auto_check:
         with db.session() as conn:

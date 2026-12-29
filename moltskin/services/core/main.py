@@ -207,6 +207,12 @@ async def lifespan(app: FastAPI):
             Thread(target=_auto_open_default, daemon=True).start()
         bitbrowser_compat.bridge.sync_from_db()
         adspower_compat.bridge.sync_from_db()
+        try:
+            from . import proxy_pools as _proxy_pools
+
+            _proxy_pools.sync_runtime_from_db(best_effort=True)
+        except Exception:  # noqa: BLE001
+            pass
         if db.get_setting("direct_ip_probe_enabled", True):
             proxy_checker.warm_direct_ip_async()
     try:
@@ -221,6 +227,12 @@ async def lifespan(app: FastAPI):
                 pass
         extensions_loader.run_shutdown_hooks(app)
         translator.stop_translate_gateway()
+        try:
+            from . import singbox_runtime as _singbox_runtime
+
+            _singbox_runtime.stop_runtime()
+        except Exception:  # noqa: BLE001
+            pass
         bitbrowser_compat.bridge.stop()
         adspower_compat.bridge.stop()
         memory_governor.stop()
